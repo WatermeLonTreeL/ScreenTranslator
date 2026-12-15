@@ -6,8 +6,12 @@ import warnings
 warnings.filterwarnings("ignore", category=UserWarning)
 warnings.filterwarnings("ignore", message=".*protected namespace.*")
 
-from screenshot import EnhancedScreenSelector
-from ocr_engine import OCREngine
+from screenshot import (
+    EnhancedScreenSelector,
+    enable_dpi_awareness,
+    apply_tk_dpi_scaling,
+)
+from ocr_engine import OCREngine, OCREngineError
 from translator import MultiEngineTranslator
 from overlay import SmartOverlay
 from src.task_manager import TaskManager
@@ -19,9 +23,12 @@ from src.history_store import HistoryStore
 class ScreenTranslator:
     def __init__(self):
         print("正在初始化屏幕翻译器...")
-        
+
+        # 必须在创建任何 Tk 窗口前启用，否则高 DPI 下选区坐标与截图像素不一致
+        enable_dpi_awareness()
         self.root = tk.Tk()
         self.root.withdraw()
+        apply_tk_dpi_scaling(self.root)
         
         self.selector = EnhancedScreenSelector()
         self.ocr = OCREngine()
@@ -119,16 +126,26 @@ class ScreenTranslator:
                 print("[已取消] OCR被取消")
                 return
             
-            original_text = self.ocr.recognize(screenshot)
-            
+            try:
+                original_text = self.ocr.recognize(screenshot)
+            except OCREngineError as e:
+                print(f"OCR不可用: {e}")
+                if cancel_event.is_set():
+                    return
+                self.current_original = ""
+                self.root.after(0, lambda msg=str(e): self.overlay.show_translation(
+                    "OCR识别失败", f"OCR引擎不可用: {msg}", "错误", self.current_selection
+                ))
+                return
+
             if cancel_event.is_set():
                 print("[已取消] OCR完成后被取消")
                 return
-            
-            if not original_text or original_text.strip() == "" or original_text.startswith("识别错误"):
+
+            if not original_text.strip():
                 self.current_original = ""
                 self.root.after(0, lambda: self.overlay.show_translation(
-                    "OCR识别失败", "请重新框选", self.translator.get_current_engine(), self.current_selection
+                    "未识别到文字", "请调整框选区域后重试", "提示", self.current_selection
                 ))
                 return
             

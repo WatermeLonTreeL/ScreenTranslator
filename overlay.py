@@ -1,4 +1,5 @@
 # overlay.py - 添加加载动画
+import ctypes
 import tkinter as tk
 
 class SmartOverlay:
@@ -28,6 +29,8 @@ class SmartOverlay:
         self._loading = False
         self._dot_count = 0
         self._load_anim_id = None
+        self._original_text = ""
+        self._translated_text = ""
         
         self.create_window()
     
@@ -207,6 +210,8 @@ class SmartOverlay:
         """显示加载状态"""
         self.selection_region = region
         self._loading = True
+        self._original_text = ""
+        self._translated_text = ""
         
         # 隐藏内容标签
         self.source_label.pack_forget()
@@ -252,6 +257,8 @@ class SmartOverlay:
             self.window.after_cancel(self._load_anim_id)
         
         # 显示原文
+        self._original_text = text
+        self._translated_text = ""
         self.status_label.pack_forget()
         self.source_label.config(text=f"📄 {text}")
         self.source_label.pack(fill=tk.X, padx=10, pady=(10, 0))
@@ -285,7 +292,18 @@ class SmartOverlay:
         
         self.selection_region = region
         self.engine_label.config(text=f" {engine}")
-        
+        self._original_text = original
+        self._translated_text = translated
+
+        # 从加载态直接跳到结果时，内容标签可能还没被 pack
+        self.status_label.pack_forget()
+        if not self.source_label.winfo_manager():
+            self.source_label.pack(fill=tk.X, padx=10, pady=(10, 0))
+        if not self.sep.winfo_manager():
+            self.sep.pack(fill=tk.X, padx=10, pady=8)
+        if not self.trans_label.winfo_manager():
+            self.trans_label.pack(fill=tk.X, padx=10, pady=(0, 10))
+
         self.source_label.config(text=f"📄 {original}", fg=self.SUBTLE)
         self.trans_label.config(text=f"🌐 {translated}", fg=self.FG)
         
@@ -322,17 +340,30 @@ class SmartOverlay:
         if not region:
             return 100, 100
         x1, y1, x2, y2 = region
-        sw = self.window.winfo_screenwidth()
-        sh = self.window.winfo_screenheight()
-        if x2 + w + 10 <= sw:
-            return (x2 + 10, max(0, min(y1, sh - h)))
-        if y2 + h + 10 <= sh:
+        left, top, right, bottom = self._screen_bounds()
+        if x2 + w + 10 <= right:
+            return (x2 + 10, max(top, min(y1, bottom - h)))
+        if y2 + h + 10 <= bottom:
             return (x1, y2 + 10)
-        if x1 - w - 10 >= 0:
-            return (x1 - w - 10, max(0, min(y1, sh - h)))
-        if y1 - h - 10 >= 0:
+        if x1 - w - 10 >= left:
+            return (x1 - w - 10, max(top, min(y1, bottom - h)))
+        if y1 - h - 10 >= top:
             return (x1, y1 - h - 10)
-        return (sw - w - 10, sh - h - 10)
+        return (max(left, right - w - 10), max(top, bottom - h - 10))
+
+    def _screen_bounds(self):
+        """返回虚拟桌面（所有显示器）的 (left, top, right, bottom)"""
+        try:
+            user32 = ctypes.windll.user32
+            left = user32.GetSystemMetrics(76)
+            top = user32.GetSystemMetrics(77)
+            width = user32.GetSystemMetrics(78)
+            height = user32.GetSystemMetrics(79)
+            if width > 0 and height > 0:
+                return left, top, left + width, top + height
+        except Exception:
+            pass
+        return 0, 0, self.window.winfo_screenwidth(), self.window.winfo_screenheight()
     
     def _start_drag(self, event):
         self._dx = event.x
@@ -351,14 +382,13 @@ class SmartOverlay:
         self.is_visible = False
     
     def _copy(self):
-        text = self.trans_label.cget('text')
-        if text and text.startswith("🌐 "):
-            text = text[3:]
-        if text and text not in ("", "翻译中...", "翻译中..", "翻译中.", "翻译中"):
-            self.window.clipboard_clear()
-            self.window.clipboard_append(text)
-            self.copy_btn.config(text='✅ 已复制', fg='#00ff00')
-            self.window.after(1500, lambda: self.copy_btn.config(text='📋 复制', fg=self.FG))
+        text = self._translated_text
+        if not text:
+            return
+        self.window.clipboard_clear()
+        self.window.clipboard_append(text)
+        self.copy_btn.config(text='✅ 已复制', fg='#00ff00')
+        self.window.after(1500, lambda: self.copy_btn.config(text='📋 复制', fg=self.FG))
     
     def _retranslate(self):
         pass
